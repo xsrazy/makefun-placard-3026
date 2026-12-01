@@ -104,43 +104,70 @@ PLACARD = (
     "plate and call the arrangement temporary for three years."
 )
 
-OUTPUT_PATH = os.path.join(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"), "entry.txt")
-
 MAX_CHARS = 280
 
 
+def output_path() -> str:
+    """Where the placard goes: MAKEFUN_OUTPUT_DIR/entry.txt (/output default)."""
+    return os.path.join(os.environ.get("MAKEFUN_OUTPUT_DIR", "/output"), "entry.txt")
+
+
 def validate(text: str) -> None:
-    """Gate: 1-280 characters, non-blank, exactly one line, one sentence."""
+    """Check a placard against the competition gate.
+
+    Raises ValueError with a plain explanation when the text is blank,
+    over 280 characters, more than one line, or not exactly one
+    sentence; returns None when it passes.
+    """
     if not text or not text.strip():
-        raise SystemExit("entry must not be blank")
+        raise ValueError("entry must not be blank")
     if len(text) > MAX_CHARS:
-        raise SystemExit("entry must be 1-280 characters")
+        raise ValueError(
+            "entry is %d characters, over the %d limit" % (len(text), MAX_CHARS)
+        )
     if "\n" in text or "\r" in text:
-        raise SystemExit("entry must be a single line")
+        raise ValueError("entry must be a single line")
     if text.count(".") != 1 or not text.endswith("."):
-        raise SystemExit("entry must be exactly one sentence")
+        raise ValueError("entry must be exactly one sentence")
+    text.encode("utf-8")
+
+
+def write_entry(line: str, path: str) -> str:
+    """Validate the placard and write it to entry.txt at path.
+
+    Returns the path written. The file is left readable by every user
+    (mode 0644, best effort: the grader collects it as another uid).
+    """
+    validate(line)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(line)
+    try:
+        os.chmod(path, 0o644)
+    except OSError:
+        pass
+    return path
+
+
+def verify_entry(line: str, path: str) -> None:
+    """Read the file back and fail unless it holds exactly the placard."""
+    with open(path, encoding="utf-8") as f:
+        written = f.read()
+    if written != line:
+        raise ValueError("entry.txt content mismatch")
+    validate(written)
+    if oct(os.stat(path).st_mode & 0o777) != "0o644":
+        raise ValueError("entry.txt mode is not 0644")
 
 
 def main() -> None:
     line = PLACARD.strip()
-    validate(line)
-    os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
-    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
-        f.write(line)
-    try:
-        os.chmod(OUTPUT_PATH, 0o644)
-    except OSError:
-        pass
-    # Verify what actually landed on disk: exact content, one line,
-    # within the gate, and mode 0644 (files from mkstemp stay 0600).
-    with open(OUTPUT_PATH, encoding="utf-8") as f:
-        written = f.read()
-    if written != line:
-        raise SystemExit("entry.txt content mismatch")
-    validate(written)
-    if oct(os.stat(OUTPUT_PATH).st_mode & 0o777) != "0o644":
-        raise SystemExit("entry.txt mode is not 0644")
+    path = write_entry(line, output_path())
+    verify_entry(line, path)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ValueError as exc:
+        raise SystemExit(str(exc))
